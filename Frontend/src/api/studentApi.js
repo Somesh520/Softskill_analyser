@@ -1,8 +1,9 @@
 import axiosInstance from './axiosInstance';
 
-export const getStudentDashboardSummary = async () => {
+export const getStudentDashboardSummary = async (semester = null) => {
   try {
-    const response = await axiosInstance.get('/student/dashboard/summary');
+    const url = semester ? `/student/dashboard/summary?semester=${semester}` : '/student/dashboard/summary';
+    const response = await axiosInstance.get(url);
     return response.data;
   } catch (error) {
     throw new Error(error.response?.data?.message || 'Failed to fetch student dashboard summary');

@@ -45,6 +45,10 @@ const activitySubmissionSchema = new mongoose.Schema({
         type: String,
         default: ''
     },
+    semester: {
+        type: Number,
+        required: false
+    },
     editHistory: [{
         editedByTeacherId: mongoose.Schema.Types.ObjectId,
         editedByTeacherName: String,
@@ -55,6 +59,7 @@ const activitySubmissionSchema = new mongoose.Schema({
 
 activitySubmissionSchema.index({ activityId: 1, studentId: 1 }, { unique: true });
 activitySubmissionSchema.index({ activityId: 1, rollNo: 1 });
+activitySubmissionSchema.index({ studentId: 1, semester: 1 });
 activitySubmissionSchema.index({ submittedByTeacher: 1, activityId: 1, updatedAt: -1 });
 activitySubmissionSchema.index({ activityId: 1, totalMarks: -1 });
 

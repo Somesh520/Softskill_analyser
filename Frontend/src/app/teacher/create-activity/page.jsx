@@ -190,11 +190,36 @@ const CreateActivity = () => {
     maxPoints: 100,
     type: 'Assessment',
     appointedTeacherId: '',
+    semester: '',
     questions: [{ id: Date.now(), title: '', type: 'text', weight: 0 }]
   });
 
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterClassId, setFilterClassId] = useState('all');
+  const [filterSemester, setFilterSemester] = useState('all');
+  const [csvPreview, setCsvPreview] = useState(null);
+  const [uploadSuccessModal, setUploadSuccessModal] = useState({ open: false, activityId: null });
+
+  const parseCSV = (text) => {
+    const lines = text.split('\n');
+    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+    
+    const data = [];
+    for (let i = 1; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+      if (values.length < headers.length) continue;
+      
+      const row = {};
+      headers.forEach((header, index) => {
+        row[header] = values[index];
+      });
+      data.push(row);
+    }
+    return { headers, rows: data };
+  };
 
   // TanStack Query for data fetching
   const { data: classes = [], isLoading: classesLoading } = useQuery({
@@ -214,6 +239,20 @@ const CreateActivity = () => {
 
   const loading = classesLoading || teachersLoading;
 
+  const filteredActivities = activities.filter(activity => {
+    const matchesSearch = searchTerm === '' || 
+      activity.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      activity.description?.toLowerCase().includes(searchTerm.toLowerCase());
+
+    const matchesClass = filterClassId === 'all' || 
+      activity.classIds?.some(c => String(c._id || c) === filterClassId);
+
+    const matchesSemester = filterSemester === 'all' || 
+      Number(activity.semester) === Number(filterSemester);
+
+    return matchesSearch && matchesClass && matchesSemester;
+  });
+
   // Mutations
   const createActivityMutation = useMutation({
     mutationFn: createActivity,
@@ -228,6 +267,7 @@ const CreateActivity = () => {
         maxPoints: 100,
         type: 'Assessment',
         appointedTeacherId: '',
+        semester: '',
         questions: [{ id: Date.now(), title: '', type: 'text', weight: 0 }]
       });
       setTimeout(() => setStatus('idle'), 2000);
@@ -257,13 +297,13 @@ const CreateActivity = () => {
     mutationFn: ({ activityId, file }) => uploadActivityMarks(activityId, file),
     onSuccess: (data, { activityId }) => {
       queryClient.invalidateQueries({ queryKey: ['teacherActivities'] });
-      setStatus('success');
-      handleViewSubmissions(activityId);
-      setTimeout(() => setStatus('idle'), 3000);
+      setUploadSuccessModal({ open: true, activityId });
+      setCsvPreview(null);
     },
     onError: (err) => {
       setError(err.message || 'Failed to upload marks');
       setStatus('error');
+      setCsvPreview(null);
     }
   });
 
@@ -283,12 +323,28 @@ const CreateActivity = () => {
   });
 
   const handleClassToggle = (classId) => {
-    setFormData(prev => ({
-      ...prev,
-      classIds: prev.classIds.includes(classId)
-        ? prev.classIds.filter(id => id !== classId)
-        : [...prev.classIds, classId]
-    }));
+    setFormData(prev => {
+      const isAdding = !prev.classIds.includes(classId);
+      const newClassIds = isAdding
+        ? [...prev.classIds, classId]
+        : prev.classIds.filter(id => id !== classId);
+      
+      let nextSemester = prev.semester;
+      if (isAdding && !prev.semester) {
+        const selectedClass = classes.find(c => c._id === classId);
+        if (selectedClass) {
+          nextSemester = selectedClass.semester;
+        }
+      } else if (newClassIds.length === 0) {
+        nextSemester = '';
+      }
+      
+      return {
+        ...prev,
+        classIds: newClassIds,
+        semester: nextSemester
+      };
+    });
   };
 
   const handleAddQuestion = () => {
@@ -305,7 +361,7 @@ const CreateActivity = () => {
 
   const handleQuestionChange = (id, field, value) => {
     const newQuestions = formData.questions.map(q =>
-      q.id === id ? { ...q, [field]: field === 'weight' ? (value === '' ? '' : Number(value)) : value } : q
+      q.id === id ? { ...q, [field]: field === 'weight' ? (value === '' ? '' : Math.max(0, Number(value))) : value } : q
     );
     setFormData({ ...formData, questions: newQuestions });
   };
@@ -352,7 +408,26 @@ const CreateActivity = () => {
   const handleUploadMarks = (e, activityId) => {
     const file = e.target.files[0];
     if (!file) return;
-    uploadMarksMutation.mutate({ activityId, file });
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const text = event.target.result;
+        const parsed = parseCSV(text);
+        setCsvPreview({
+          activityId,
+          file,
+          headers: parsed.headers,
+          rows: parsed.rows
+        });
+      } catch (err) {
+        setError("Failed to parse CSV file: " + err.message);
+        setStatus('error');
+      }
+    };
+    reader.readAsText(file);
+    
+    e.target.value = '';
     setEvaluatingId(null);
   };
 
@@ -530,6 +605,26 @@ const CreateActivity = () => {
                 {formData.classIds.length === 0 && <p className="text-red-500 font-medium text-sm mt-3 flex items-center gap-2"><AlertCircle size={14} /> Select at least one</p>}
               </div>
 
+              <div className="bg-card border border-border rounded-2xl shadow-sm p-6" >
+                <label className="block text-sm font-semibold text-foreground/80 mb-2 flex items-center gap-2">
+                  <ClipboardCheck size={16} /> Semester *
+                </label>
+                <select
+                  required
+                  className="w-full bg-background border border-border rounded-xl shadow-sm px-4 py-3 font-medium focus:outline-none focus:ring-2 focus:ring-primary/50 transition-colors text-foreground cursor-pointer appearance-none"
+                  value={formData.semester}
+                  onChange={(e) => setFormData({ ...formData, semester: Number(e.target.value) })}
+                >
+                  <option value="" disabled>-- Select Semester --</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map(sem => (
+                    <option key={sem} value={sem}>Semester {sem}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-foreground/50 mt-1">
+                  Defaults to the selected class's semester. Change this to upload historical past data.
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div className="bg-card border border-border rounded-2xl shadow-sm p-6" >
                   <label className="block text-sm font-semibold text-foreground/80 mb-2 flex items-center gap-2">
@@ -547,9 +642,11 @@ const CreateActivity = () => {
                   <input
                     required
                     type="number"
+                    min="0"
+                    onWheel={(e) => e.target.blur()}
                     className="w-full bg-background border border-border rounded-xl shadow-sm px-4 py-3 font-medium focus:outline-none focus:ring-2 focus:ring-primary/50 transition-colors text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     value={formData.maxPoints}
-                    onChange={(e) => setFormData({ ...formData, maxPoints: e.target.value === '' ? '' : Number(e.target.value) })}
+                    onChange={(e) => setFormData({ ...formData, maxPoints: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) })}
                   />
                 </div>
               </div>
@@ -595,6 +692,8 @@ const CreateActivity = () => {
                             <input
                               type="number"
                               placeholder="0"
+                              min="0"
+                              onWheel={(e) => e.target.blur()}
                               className="w-16 p-2 font-semibold text-center outline-none bg-transparent text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               value={question.weight}
                               onChange={(e) => handleQuestionChange(question.id, 'weight', e.target.value)}
@@ -654,6 +753,45 @@ const CreateActivity = () => {
               </button>
             </div>
 
+            {/* Filter Bar */}
+            {activities.length > 0 && (
+              <div className="bg-card border border-border rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 shadow-sm">
+                <div className="flex-1">
+                  <input
+                    type="text"
+                    placeholder="Search activities..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full bg-background border border-border rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 text-foreground placeholder:text-foreground/40"
+                  />
+                </div>
+                <div className="w-full md:w-44">
+                  <select
+                    value={filterClassId}
+                    onChange={(e) => setFilterClassId(e.target.value)}
+                    className="w-full bg-background border border-border rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 text-foreground cursor-pointer"
+                  >
+                    <option value="all">All Classes</option>
+                    {classes.map(c => (
+                      <option key={c._id} value={c._id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="w-full md:w-36">
+                  <select
+                    value={filterSemester}
+                    onChange={(e) => setFilterSemester(e.target.value)}
+                    className="w-full bg-background border border-border rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 text-foreground cursor-pointer"
+                  >
+                    <option value="all">All Semesters</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map(sem => (
+                      <option key={sem} value={sem}>Semester {sem}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-4">
               {listLoading ? (
                 <div className="space-y-4">
@@ -682,8 +820,13 @@ const CreateActivity = () => {
                   <FolderOpen size={48} className="mx-auto text-foreground/20 mb-4" />
                   <p className="font-semibold text-foreground/50 text-lg">No activities yet</p>
                 </div>
+              ) : filteredActivities.length === 0 ? (
+                <div className="bg-card border border-border border-dashed rounded-2xl p-12 text-center" >
+                  <FolderOpen size={48} className="mx-auto text-foreground/20 mb-4" />
+                  <p className="font-semibold text-foreground/50 text-lg">No activities match your filters</p>
+                </div>
               ) : (
-                activities.map((activity, idx) => (
+                filteredActivities.map((activity, idx) => (
                   <motion.div
                     key={activity._id}
                     initial={{ opacity: 0, x: 10 }}
@@ -691,12 +834,23 @@ const CreateActivity = () => {
                     transition={{ delay: Math.min(idx * 0.05, 0.5) }}
                     className="bg-card border border-border rounded-2xl shadow-sm p-6 hover:border-primary/30 transition-colors group relative"
                   >
-                    <div className="flex justify-between items-start mb-3">
+                    <div className="flex justify-between items-start mb-3 gap-3">
                       <h4 className="text-xl font-bold text-foreground flex-1 pr-4">{activity.title}</h4>
-                      <span className={`text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap ${activity.status === 'Active' ? 'bg-green-500/10 text-green-500' : 'bg-foreground/10 text-foreground/60'
-                        }`}>
-                        {activity.status}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap ${activity.status === 'Active' ? 'bg-green-500/10 text-green-500' : activity.status === 'Completed' ? 'bg-blue-500/10 text-blue-500 border border-blue-500/20' : 'bg-foreground/10 text-foreground/60'
+                          }`}>
+                          {activity.status === 'Completed' ? 'Marks Uploaded' : activity.status}
+                        </span>
+                        {(!activity.teacherId || (teacherData && (activity.teacherId._id === teacherData._id || activity.teacherId === teacherData._id))) && (
+                          <button
+                            onClick={() => handleDeleteActivity(activity._id)}
+                            className="text-foreground/30 hover:text-red-500 hover:bg-red-500/10 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-all cursor-pointer flex items-center justify-center"
+                            title="Delete Activity"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <p className="text-sm font-medium text-foreground/70 line-clamp-2 mb-4">{activity.description}</p>
@@ -772,15 +926,6 @@ const CreateActivity = () => {
                         </motion.div>
                       )}
                     </AnimatePresence>
-
-                    {(!activity.teacherId || (teacherData && (activity.teacherId._id === teacherData._id || activity.teacherId === teacherData._id))) && (
-                      <button
-                        onClick={() => handleDeleteActivity(activity._id)}
-                        className="absolute top-4 right-4 text-foreground/30 hover:text-red-500 hover:bg-red-500/10 p-2 rounded-lg opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    )}
                   </motion.div>
                 ))
               )}
@@ -832,8 +977,8 @@ const CreateActivity = () => {
                         <div key={sub._id || idx} className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
                           <div className="bg-foreground/5 p-4 flex justify-between items-center border-b border-border">
                             <div>
-                              <p className="font-bold text-foreground text-lg">{sub.studentId.name}</p>
-                              <p className="text-xs font-medium text-foreground/60">{sub.studentId.rollNo}</p>
+                              <p className="font-bold text-foreground text-lg">{sub.studentName || sub.studentId?.name}</p>
+                              <p className="text-xs font-medium text-foreground/60">{sub.rollNo || sub.studentId?.rollNo}</p>
                             </div>
                             <div className="text-right flex items-center gap-4">
                               <div>
@@ -899,7 +1044,7 @@ const CreateActivity = () => {
                     <h3 className="text-lg font-bold flex items-center gap-2 text-foreground">
                       <Zap size={20} className="text-primary"/> Edit Marks
                     </h3>
-                    <p className="text-sm font-medium text-foreground/60 mt-1">{editingSubmission.studentId.name}</p>
+                    <p className="text-sm font-medium text-foreground/60 mt-1">{editingSubmission.studentName || editingSubmission.studentId?.name}</p>
                   </div>
                   <button
                     onClick={() => setEditingSubmission(null)}
@@ -957,6 +1102,139 @@ const CreateActivity = () => {
                     {editSaving ? 'Saving...' : 'Save Changes'}
                   </button>
                 </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* CSV Upload Preview Modal */}
+        <AnimatePresence>
+          {csvPreview && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-background/80 z-[70] flex items-center justify-center p-4 backdrop-blur-sm"
+              onClick={() => setCsvPreview(null)}
+            >
+              <motion.div
+                initial={{ scale: 0.95, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.95, opacity: 0, y: 20 }}
+                className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-4xl max-h-[85vh] flex flex-col"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex justify-between items-center p-6 border-b border-border bg-primary/5 bg-opacity-5">
+                  <div>
+                    <h3 className="text-xl font-bold flex items-center gap-2 text-foreground">
+                      <ClipboardCheck size={24} className="text-primary"/> Preview Upload Marks
+                    </h3>
+                    <p className="text-sm font-medium text-foreground/60 mt-1">Review the marks below before publishing.</p>
+                  </div>
+                  <button
+                    onClick={() => setCsvPreview(null)}
+                    className="text-foreground/50 hover:text-foreground hover:bg-foreground/5 p-2 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
+
+                <div className="p-6 overflow-y-auto flex-1 bg-background">
+                  <div className="overflow-x-auto border border-border rounded-xl">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-foreground/5 border-b border-border text-foreground/75 font-semibold text-sm">
+                          {csvPreview.headers.map((header, idx) => (
+                            <th key={idx} className="p-4 whitespace-nowrap">{header}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {csvPreview.rows.map((row, rowIdx) => (
+                          <tr key={rowIdx} className="border-b border-border last:border-0 hover:bg-foreground/[0.02] text-sm text-foreground/80 font-medium">
+                            {csvPreview.headers.map((header, colIdx) => (
+                              <td key={colIdx} className="p-4 whitespace-nowrap">{row[header]}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="p-6 border-t border-border bg-card rounded-b-2xl flex gap-4">
+                  <button
+                    onClick={() => setCsvPreview(null)}
+                    className="flex-1 bg-background hover:bg-foreground/5 border border-border text-foreground rounded-xl py-3.5 font-bold text-sm transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => uploadMarksMutation.mutate({ activityId: csvPreview.activityId, file: csvPreview.file })}
+                    disabled={uploadMarksMutation.isPending}
+                    className="flex-1 bg-primary text-primary-foreground rounded-xl py-3.5 font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {uploadMarksMutation.isPending ? <Loader2 className="animate-spin" size={18} /> : <Upload size={18} />}
+                    {uploadMarksMutation.isPending ? 'Uploading...' : 'Confirm & Upload'}
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Upload Success Modal */}
+        <AnimatePresence>
+          {uploadSuccessModal.open && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-background/80 z-[80] flex items-center justify-center p-4 backdrop-blur-sm"
+            >
+              <motion.div
+                initial={{ scale: 0.95, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.95, opacity: 0, y: 20 }}
+                className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-md flex flex-col p-8 text-center"
+              >
+                <div className="w-24 h-24 mx-auto mb-6 text-green-500 bg-green-500/10 rounded-full flex items-center justify-center relative">
+                  <svg className="w-16 h-16 stroke-current" viewBox="0 0 52 52" fill="none" strokeWidth="4">
+                    <circle className="opacity-20" cx="26" cy="26" r="25" stroke="currentColor" />
+                    <path 
+                      className="draw-checkmark" 
+                      strokeLinecap="round" 
+                      strokeLinejoin="round" 
+                      d="M14 27l8 8 16-16" 
+                    />
+                  </svg>
+                  <style dangerouslySetInnerHTML={{ __html: `
+                    @keyframes draw {
+                      to {
+                        stroke-dashoffset: 0;
+                      }
+                    }
+                    .draw-checkmark {
+                      stroke-dasharray: 50;
+                      stroke-dashoffset: 50;
+                      animation: draw 0.6s cubic-bezier(0.65, 0, 0.45, 1) 0.2s forwards;
+                    }
+                  `}} />
+                </div>
+                <h3 className="text-2xl font-extrabold text-foreground mb-2">Upload Completed!</h3>
+                <p className="text-sm font-semibold text-foreground/60 mb-6">
+                  All student marks have been successfully processed and updated in the system.
+                </p>
+                <button
+                  onClick={() => {
+                    const activityId = uploadSuccessModal.activityId;
+                    setUploadSuccessModal({ open: false, activityId: null });
+                    handleViewSubmissions(activityId);
+                  }}
+                  className="w-full bg-primary text-primary-foreground font-bold py-3.5 rounded-xl shadow-md hover:opacity-90 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Eye size={18} /> View Submissions
+                </button>
               </motion.div>
             </motion.div>
           )}

@@ -25,7 +25,8 @@ export const createActivitySchema = z.object({
         criteria: z.string().min(1, "Criteria is required"),
         weight: z.coerce.number().nonnegative()
     })).optional(),
-    appointedTeacherId: z.string().optional()
+    appointedTeacherId: z.string().optional(),
+    semester: z.coerce.number().int().min(1).max(8).optional()
 });
 
 export const addStudentManuallySchema = z.object({

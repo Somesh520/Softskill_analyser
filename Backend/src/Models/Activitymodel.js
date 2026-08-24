@@ -46,7 +46,11 @@ const ActivitySchema = new mongoose.Schema({
     rubrics: [{
         criteria: String,
         weight: Number // Percentage or points
-    }]
+    }],
+    semester: {
+        type: Number,
+        required: false
+    }
 }, {
     timestamps: true
 });

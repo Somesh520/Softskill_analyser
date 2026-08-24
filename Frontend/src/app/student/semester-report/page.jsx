@@ -26,21 +26,29 @@ const SemesterReport = () => {
   const [driftInsights, setDriftInsights] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [availableSemesters, setAvailableSemesters] = useState([]);
+  const [selectedSemester, setSelectedSemester] = useState(null);
+  const [semesterHistory, setSemesterHistory] = useState([]);
 
   useEffect(() => {
-    fetchStudentReport();
-  }, []);
+    fetchStudentReport(selectedSemester);
+  }, [selectedSemester]);
 
-  const fetchStudentReport = async () => {
+  const fetchStudentReport = async (sem = null) => {
     try {
       setLoading(true);
       setError(null);
       const [summary, drift] = await Promise.all([
-        getStudentDashboardSummary(),
+        getStudentDashboardSummary(sem),
         getStudentDriftInsights()
       ]);
       setPerformance(summary.performance || []);
       setStats(summary.stats);
+      setAvailableSemesters(summary.availableSemesters || []);
+      setSemesterHistory(summary.semesterHistory || []);
+      if (!selectedSemester && summary.student?.selectedSemester) {
+        setSelectedSemester(summary.student.selectedSemester);
+      }
       setDriftInsights(drift || []);
     } catch (err) {
       console.error('Failed to load student report:', err);
@@ -105,12 +113,25 @@ const SemesterReport = () => {
                    </p>
                  </div>
                </div>
-               <button 
-                 onClick={fetchStudentReport}
-                 className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground flex items-center gap-2 transition-colors"
-               >
-                 <RefreshCw size={18} /> Refresh
-               </button>
+               <div className="flex items-center gap-3">
+                 {availableSemesters.length > 0 && (
+                   <select
+                     value={selectedSemester || ''}
+                     onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                     className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground transition-colors cursor-pointer outline-none"
+                   >
+                     {availableSemesters.map(sem => (
+                       <option key={sem} value={sem}>Semester {sem}</option>
+                     ))}
+                   </select>
+                 )}
+                 <button 
+                   onClick={() => fetchStudentReport(selectedSemester)}
+                   className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground flex items-center gap-2 transition-colors"
+                 >
+                   <RefreshCw size={18} /> Refresh
+                 </button>
+               </div>
              </div>
           </div>
 
@@ -211,6 +232,40 @@ const SemesterReport = () => {
                 </div>
               </motion.div>
             </div>
+            
+            {/* Historical Progress comparison */}
+            {semesterHistory.length > 1 && (
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 }}
+                className="bg-card border border-border rounded-2xl shadow-sm p-6 md:p-8"
+              >
+                <h3 className="text-xl font-bold mb-6 text-foreground border-b border-border/50 pb-4 flex items-center gap-2">
+                  <TrendingUp size={20} className="text-primary" /> Historical Semester Comparison
+                </h3>
+                <div className="h-[320px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={semesterHistory} margin={{ top: 20, right: 20, left: -20, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="semester" stroke="hsl(var(--foreground))" opacity={0.5} tick={{ fill: 'hsl(var(--foreground))', fontSize: 12 }} axisLine={false} tickLine={false} />
+                      <YAxis stroke="hsl(var(--foreground))" opacity={0.5} tick={{ fill: 'hsl(var(--foreground))', fontSize: 12 }} domain={[0, 100]} axisLine={false} tickLine={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: 'hsl(var(--card))',
+                          border: '1px solid hsl(var(--border))',
+                          borderRadius: '8px',
+                          color: 'hsl(var(--foreground))'
+                        }}
+                        cursor={{fill: 'hsl(var(--foreground)/0.05)'}}
+                      />
+                      <Legend wrapperStyle={{ paddingTop: '20px' }} />
+                      <Bar dataKey="avgScore" fill="hsl(var(--primary))" name="Average Score %" radius={[4, 4, 0, 0]} maxBarSize={60} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </motion.div>
+            )}
           </div>
         )}
 

@@ -9,17 +9,23 @@ const MyReports = () => {
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [availableSemesters, setAvailableSemesters] = useState([]);
+  const [selectedSemester, setSelectedSemester] = useState(null);
 
   useEffect(() => {
-    fetchStudentActivities();
-  }, []);
+    fetchStudentActivities(selectedSemester);
+  }, [selectedSemester]);
 
-  const fetchStudentActivities = async () => {
+  const fetchStudentActivities = async (sem = null) => {
     try {
       setLoading(true);
       setError(null);
-      const summary = await getStudentDashboardSummary();
+      const summary = await getStudentDashboardSummary(sem);
       setActivities(summary.activities || []);
+      setAvailableSemesters(summary.availableSemesters || []);
+      if (!selectedSemester && summary.student?.selectedSemester) {
+        setSelectedSemester(summary.student.selectedSemester);
+      }
     } catch (err) {
       console.error('Failed to fetch student activities:', err);
       setError(err.message);
@@ -80,12 +86,25 @@ const MyReports = () => {
                    </p>
                  </div>
                </div>
-               <button 
-                 onClick={fetchStudentActivities}
-                 className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground flex items-center gap-2 transition-colors"
-               >
-                 <RefreshCw size={18} /> Refresh
-               </button>
+                <div className="flex items-center gap-3">
+                  {availableSemesters.length > 0 && (
+                    <select
+                      value={selectedSemester || ''}
+                      onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                      className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground transition-colors cursor-pointer outline-none text-sm"
+                    >
+                      {availableSemesters.map(sem => (
+                        <option key={sem} value={sem}>Semester {sem}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button 
+                    onClick={() => fetchStudentActivities(selectedSemester)}
+                    className="bg-card hover:bg-accent border border-border rounded-lg shadow-sm px-4 py-2 font-semibold text-foreground flex items-center gap-2 transition-colors"
+                  >
+                    <RefreshCw size={18} /> Refresh
+                  </button>
+                </div>
              </div>
           </div>
 

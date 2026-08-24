@@ -6,7 +6,8 @@ import { getStudentDashboardSummaryService, getStudentDriftInsightsService } fro
 export const getStudentDashboardSummary = async (req, res) => {
     try {
         const studentId = req.user.id;
-        const result = await getStudentDashboardSummaryService(studentId);
+        const { semester } = req.query;
+        const result = await getStudentDashboardSummaryService(studentId, semester);
         res.status(200).json(result);
     } catch (error) {
         res.status(400).json({ message: error.message });

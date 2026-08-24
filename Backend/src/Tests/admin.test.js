@@ -71,7 +71,7 @@ describe('Admin Endpoints (RBAC and CRUD)', () => {
         name: 'New Teacher',
         email: 'newteacher@kiet.edu',
         password: 'teacherpassword123',
-        deptName: 'Computer Science'
+        deptName: ['CSE']
       });
 
     expect(res.status).toBe(201);

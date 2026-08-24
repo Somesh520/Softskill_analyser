@@ -305,9 +305,8 @@ export const deleteStudentFromClassService = async (teacherId, classId, studentI
     return true;
 };
 
-// Activity Management Services
 export const createActivityService = async (teacherId, activityData) => {
-    const { title, description, classIds, dueDate, maxPoints, type, rubrics, appointedTeacherId } = activityData;
+    const { title, description, classIds, dueDate, maxPoints, type, rubrics, appointedTeacherId, semester } = activityData;
 
 
     // Ensure classIds is an array
@@ -330,7 +329,7 @@ export const createActivityService = async (teacherId, activityData) => {
     const system_prompt = 'your job is to give title and description of activity based on the user description. Return ONLY a JSON object with "newtitle" and "newdescription" keys. No markdown, no extra text.';
 
     const aiResponse = await groq.chat.completions.create({
-        model: 'llama-3.1-8b-instant',
+        model: 'groq/compound-mini',
         messages: [
             { role: 'system', content: system_prompt },
             { role: 'user', content: description }
@@ -344,6 +343,7 @@ export const createActivityService = async (teacherId, activityData) => {
         throw new Error('Failed to generate title and description from AI');
     }
 
+    const resolvedSemester = semester || (classes[0] ? classes[0].semester : 1);
 
     const activity = await Activity.create({
         title: newtitle || title,
@@ -354,7 +354,8 @@ export const createActivityService = async (teacherId, activityData) => {
         maxPoints,
         type,
         rubrics,
-        appointedTeacherId: type === 'Interview' ? appointedTeacherId : undefined
+        appointedTeacherId: type === 'Interview' ? appointedTeacherId : undefined,
+        semester: resolvedSemester
     });
 
 
@@ -404,7 +405,7 @@ export const getActivitySubmissionsService = async (teacherId, activityId) => {
             maxPoints: activity.maxPoints,
             classNames: activity.classIds?.map(c => c.name).join(', ') || ''
         },
-        rubrics: (activity.rubrics || []).map((rubric) => rubric.criteria),
+        rubrics: activity.rubrics || [],
         submissions: submissions.map((submission) => ({
             _id: submission._id,
             studentName: submission.studentName,
@@ -493,6 +494,7 @@ export const editActivityMarksService = async (teacherId, activityId, submission
     if (criteriaMarks) submission.criteriaMarks = newCriteriaMarks;
     if (criteriaMarks) submission.totalMarks = newTotalMarks;
     if (feedback !== undefined) submission.feedback = feedback;
+    submission.semester = activity.semester || submission.semester || 1;
 
     await submission.save();
 
@@ -674,7 +676,8 @@ export const uploadActivityMarksService = async (teacherId, activityId, fileBuff
                                         totalMarks,
                                         feedback,
                                         submittedByTeacher: teacherId,
-                                        sourceFileName: ''
+                                        sourceFileName: '',
+                                        semester: activity.semester || 1
                                     }
                                 },
                                 upsert: true
@@ -717,6 +720,7 @@ export const uploadActivityMarksService = async (teacherId, activityId, fileBuff
                         }
                     });
 
+                    await Activity.findByIdAndUpdate(activity._id, { status: 'Completed' });
                     clearReportsSummaryCache();
                     await createLogService(teacherId, 'UPLOADED_MARKS_CSV', `Uploaded marks CSV for activity ${activity.title}, processed ${written} students`);
                     resolve({

@@ -122,7 +122,8 @@ describe('Teacher Endpoints', () => {
       });
 
     expect(resActivity.status).toBe(201);
-    expect(resActivity.body).toHaveProperty('title', 'Mock Placement Interview');
+    expect(resActivity.body).toHaveProperty('title');
+    const createdTitle = resActivity.body.title;
     expect(resActivity.body.appointedTeacherId).toBe(teacherB._id.toString());
 
     // Verify Teacher A can see the activity in their list
@@ -131,7 +132,7 @@ describe('Teacher Endpoints', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     
     expect(resA.status).toBe(200);
-    expect(resA.body.some(act => act.title === 'Mock Placement Interview')).toBe(true);
+    expect(resA.body.some(act => act.title === createdTitle)).toBe(true);
 
     // Verify Teacher B (appointed evaluator) can also see the activity in their list
     const resB = await request(app)
@@ -139,7 +140,7 @@ describe('Teacher Endpoints', () => {
       .set('Authorization', `Bearer ${tokenB}`);
 
     expect(resB.status).toBe(200);
-    expect(resB.body.some(act => act.title === 'Mock Placement Interview')).toBe(true);
+    expect(resB.body.some(act => act.title === createdTitle)).toBe(true);
 
     // Verify Teacher B cannot delete the activity
     const resDeleteB = await request(app)
