@@ -7,7 +7,6 @@ import ActivitySubmission from '../Models/ActivitySubmissionmodel.js';
 import Survey from '../Models/SurveyModel.js';
 import SurveyResponse from '../Models/SurveyResponseModel.js';
 import { queueWelcomeEmails } from './queueService.js';
-import Groq from 'groq-sdk';
 import csv from 'csv-parser';
 import { getStudentDashboardSummaryService } from './studentService.js';
 import streamifier from 'streamifier';
@@ -15,7 +14,6 @@ import bcrypt from 'bcryptjs';
 import cloudinary from '../Config/cloudinary.js';
 import { generateActivityCSV } from '../utils/csvGenerator.js';
 import { createLogService } from './logService.js';
-import groq from '../Config/groq.js'
 import { processNewGrade } from './driftService.js';
 import { trackStudentTrajectory, trackModificationImpact } from './patentTracker.js';
 
@@ -326,28 +324,11 @@ export const createActivityService = async (teacherId, activityData) => {
         }
     }
 
-    const system_prompt = 'your job is to give title and description of activity based on the user description. Return ONLY a JSON object with "newtitle" and "newdescription" keys. No markdown, no extra text.';
-
-    const aiResponse = await groq.chat.completions.create({
-        model: 'groq/compound-mini',
-        messages: [
-            { role: 'system', content: system_prompt },
-            { role: 'user', content: description }
-        ],
-        response_format: { type: 'json_object' }
-    });
-
-    const response = JSON.parse(aiResponse.choices[0].message.content);
-    const { newtitle, newdescription } = response;
-    if (!newtitle || !newdescription) {
-        throw new Error('Failed to generate title and description from AI');
-    }
-
     const resolvedSemester = semester || (classes[0] ? classes[0].semester : 1);
 
     const activity = await Activity.create({
-        title: newtitle || title,
-        description: newdescription || description,
+        title,
+        description,
         teacherId,
         classIds: classIdArray,
         dueDate,
