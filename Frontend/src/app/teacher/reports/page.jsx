@@ -100,13 +100,14 @@ const TeacherReports = () => {
   const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444']; // Fallback colors, better to use CSS vars if possible, Recharts prefers hex.
 
   const customTooltipStyle = {
-    backgroundColor: 'hsl(var(--card))',
-    border: '1px solid hsl(var(--border))',
-    borderRadius: '8px',
-    color: 'hsl(var(--foreground))',
+    backgroundColor: 'var(--card)',
+    border: '1px solid var(--border)',
+    borderRadius: '10px',
+    color: 'var(--foreground)',
     fontSize: '12px',
     fontWeight: '500',
-    boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)'
+    padding: '10px 14px',
+    boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)'
   };
 
   if (!teacherData) return null;
@@ -262,7 +263,7 @@ const TeacherReports = () => {
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
                 <YAxis stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={customTooltipStyle} cursor={{fill: 'var(--muted)'}} />
+                <Tooltip contentStyle={customTooltipStyle} cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }} />
                 <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                 <Bar dataKey="avg" fill="#3b82f6" radius={[4, 4, 0, 0]} name="Avg Score %" />
                 <Bar dataKey="submitted" fill="#10b981" radius={[4, 4, 0, 0]} name="Submitted" />
@@ -285,7 +286,7 @@ const TeacherReports = () => {
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
                 <YAxis stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={customTooltipStyle} cursor={{fill: 'var(--muted)'}} />
+                <Tooltip contentStyle={customTooltipStyle} cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }} />
                 <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                 <Bar dataKey="avg" fill="#8b5cf6" radius={[4, 4, 0, 0]} name={selectedClass === 'all' ? 'Average %' : 'Avg Score %'} />
                 <Bar dataKey="students" fill="#f59e0b" radius={[4, 4, 0, 0]} name={selectedClass === 'all' ? 'Total Students' : 'Evaluations'} />
