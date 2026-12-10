@@ -4,6 +4,7 @@ import QueryProvider from '../context/QueryProvider';
 import { ToastProvider } from '../context/ToastContext';
 import { ThemeProvider } from '../components/ThemeProvider';
 import ThemeCustomizer from '../components/common/ThemeCustomizer';
+import { Analytics } from '@vercel/analytics/next';
 
 import { Outfit } from 'next/font/google';
 
@@ -100,6 +101,7 @@ export default function RootLayout({ children }) {
             </QueryProvider>
           </AuthProvider>
         </ThemeProvider>
+        <Analytics />
       </body>
     </html>
   );
