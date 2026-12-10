@@ -60,7 +60,7 @@ Do not use markdown like asterisks or bold text, just plain text.`;
 
         const chatCompletion = await groq.chat.completions.create({
             messages: [{ role: 'user', content: prompt }],
-            model: 'llama-3.1-8b-instant',
+            model: 'openai/gpt-oss-20b',
             temperature: 0.7,
             max_tokens: 100,
         });

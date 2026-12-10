@@ -48,7 +48,7 @@ export const generateSurveyQuestions = async (req, res) => {
 
         const chatCompletion = await groq.chat.completions.create({
             messages: [{ role: 'user', content: prompt }],
-            model: 'llama-3.1-8b-instant',
+            model: 'openai/gpt-oss-20b',
             temperature: 0.7,
             max_tokens: 300,
             response_format: { type: 'json_object' } // Or force JSON parse if standard output
