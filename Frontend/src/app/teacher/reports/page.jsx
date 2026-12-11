@@ -72,6 +72,9 @@ const TeacherReports = () => {
     student.email?.toLowerCase().includes(searchTerm.toLowerCase())
   );
   const driftAlerts = summary.driftAlerts || [];
+  const skillAnalytics = summary.skillAnalytics || [];
+  const strongestSkill = skillAnalytics.length > 0 ? skillAnalytics[0] : null;
+  const weakestSkill = skillAnalytics.length > 1 ? skillAnalytics[skillAnalytics.length - 1] : null;
 
   // Default stats if data not loaded
   const teacherStats = stats ? [
@@ -357,6 +360,85 @@ const TeacherReports = () => {
 
 
 
+        {/* Soft Skill Mastery & Insights Section */}
+        {skillAnalytics.length > 0 && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.51 }}
+              className="lg:col-span-2 bg-card border border-border rounded-2xl shadow-sm p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                <div>
+                  <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
+                    <BarChart3 size={20} className="text-primary"/> Soft Skill Mastery by Group
+                  </h3>
+                  <p className="text-xs text-foreground/50 mt-1">
+                    Normalized average percentage across AI-grouped soft-skill criteria.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {strongestSkill && (
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-green-500/10 text-green-600">
+                      Strongest: {strongestSkill.skill} ({strongestSkill.avgScore}%)
+                    </span>
+                  )}
+                  {weakestSkill && (
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600">
+                      Focus Area: {weakestSkill.skill} ({weakestSkill.avgScore}%)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={skillAnalytics} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
+                  <XAxis dataKey="skill" stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
+                  <YAxis domain={[0, 100]} stroke="currentColor" className="text-foreground/50 text-xs" axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={customTooltipStyle} cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }} formatter={(val) => [`${val}%`, 'Avg Mastery']} />
+                  <Bar dataKey="avgScore" fill="#3b82f6" radius={[6, 6, 0, 0]} maxBarSize={56} name="Avg Mastery %" />
+                </BarChart>
+              </ResponsiveContainer>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.51 }}
+              className="bg-card border border-border rounded-2xl shadow-sm p-6 flex flex-col"
+            >
+              <h3 className="text-lg font-bold text-foreground mb-1 flex items-center gap-2">
+                <Award size={20} className="text-primary"/> Skill Breakdown
+              </h3>
+              <p className="text-xs text-foreground/50 mb-4">Evaluated students & drift shifts per skill</p>
+              <div className="space-y-3 overflow-y-auto max-h-[260px] pr-1">
+                {skillAnalytics.map((item) => (
+                  <div key={item.skill} className="p-3 rounded-xl border border-border bg-background/50">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-sm font-bold text-foreground truncate">{item.skill}</span>
+                      <span className="text-sm font-extrabold font-mono text-primary">{item.avgScore}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-border overflow-hidden mb-2">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${Math.min(100, item.avgScore)}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-foreground/60">
+                      <span>{item.studentsCount} students • {item.evaluations} evals</span>
+                      <span className="flex items-center gap-2 font-mono font-bold">
+                        {item.positiveDrifts > 0 && <span className="text-green-600">+{item.positiveDrifts}↑</span>}
+                        {item.negativeDrifts > 0 && <span className="text-red-600">-{item.negativeDrifts}↓</span>}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        )}
+
         {/* Performance Drift & Shifts Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           <motion.div
@@ -369,6 +451,11 @@ const TeacherReports = () => {
               <div>
                 <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
                   <TrendingUp size={20} className="text-primary"/> Performance Drift & Learning Velocity
+                  {driftAlerts.length > 0 && (
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
+                      {driftAlerts.length}
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-foreground/50 mt-1">
                   Real-time alerts detecting significant positive (improvement) or negative (attention needed) shifts in student soft skills.
@@ -382,8 +469,8 @@ const TeacherReports = () => {
                 <p className="text-xs text-foreground/40 mt-1">Drifts are calculated automatically when new evaluations are logged.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {driftAlerts.slice(0, 6).map((alert, idx) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[420px] overflow-y-auto pr-1">
+                {driftAlerts.map((alert, idx) => {
                   const isPositive = alert.driftDirection === 'positive';
                   
                   return (
@@ -407,7 +494,7 @@ const TeacherReports = () => {
                             {isPositive ? 'Positive Drift' : 'Negative Drift'}
                           </span>
                           <span className={`text-sm font-extrabold font-mono ${isPositive ? 'text-green-600' : 'text-red-600'}`}>
-                            {isPositive ? '+' : '-'}{alert.driftMagnitude}%
+                            {isPositive ? '+' : '-'}{Math.abs(alert.driftMagnitude)}%
                           </span>
                         </div>
                         

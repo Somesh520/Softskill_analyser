@@ -1019,10 +1019,9 @@ export const getTeacherReportsSummaryService = async (teacherId, classId = null)
 
     const allStudents = studentAverages.sort((a, b) => b.avg - a.avg);
 
-    // Fetch recent performance drift events for students under this teacher
+    // Fetch all performance drift events for students under this teacher
     const driftEvents = await DriftEvent.find({ studentId: { $in: studentIds } })
         .sort({ createdAt: -1 })
-        .limit(10)
         .populate({
             path: 'studentId',
             select: 'name rollNo classId'
@@ -1044,6 +1043,70 @@ export const getTeacherReportsSummaryService = async (teacherId, classId = null)
         driftDirection: event.driftDirection,
         createdAt: event.createdAt
     }));
+
+    // 10. Skill Group Analytics (normalized 0-100% mastery per AI skillGroup + drift breakdown)
+    const activityRubricMap = new Map();
+    activities.forEach(act => {
+        const rubricMap = new Map();
+        (act.rubrics || []).forEach(r => {
+            if (r.criteria) {
+                rubricMap.set(r.criteria.toLowerCase(), {
+                    skillGroup: r.skillGroup || r.criteria,
+                    weight: r.weight > 0 ? r.weight : 100
+                });
+            }
+        });
+        activityRubricMap.set(String(act._id), rubricMap);
+    });
+
+    const skillStatsMap = new Map();
+    submissions.forEach(sub => {
+        if (!sub.criteriaMarks) return;
+        const marksObj = sub.criteriaMarks instanceof Map ? Object.fromEntries(sub.criteriaMarks) : sub.criteriaMarks;
+        const rubricMap = activityRubricMap.get(String(sub.activityId));
+
+        for (const [criterion, score] of Object.entries(marksObj)) {
+            if (score === undefined || score === null) continue;
+            const rubricInfo = rubricMap?.get(criterion.toLowerCase());
+            const skillGroup = rubricInfo?.skillGroup || criterion;
+            const maxWeight = rubricInfo?.weight || 100;
+            const normalizedPct = maxWeight > 0 ? Math.min(100, Math.max(0, (Number(score) / maxWeight) * 100)) : Number(score);
+
+            if (!skillStatsMap.has(skillGroup)) {
+                skillStatsMap.set(skillGroup, {
+                    skill: skillGroup,
+                    pctSum: 0,
+                    evaluations: 0,
+                    students: new Set(),
+                    positiveDrifts: 0,
+                    negativeDrifts: 0
+                });
+            }
+            const entry = skillStatsMap.get(skillGroup);
+            entry.pctSum += normalizedPct;
+            entry.evaluations += 1;
+            entry.students.add(String(sub.studentId));
+        }
+    });
+
+    driftEvents.forEach(event => {
+        const entry = skillStatsMap.get(event.skillType);
+        if (entry) {
+            if (event.driftDirection === 'positive') entry.positiveDrifts += 1;
+            else if (event.driftDirection === 'negative') entry.negativeDrifts += 1;
+        }
+    });
+
+    const skillAnalytics = Array.from(skillStatsMap.values())
+        .map(entry => ({
+            skill: entry.skill,
+            avgScore: entry.evaluations > 0 ? Math.round((entry.pctSum / entry.evaluations) * 10) / 10 : 0,
+            evaluations: entry.evaluations,
+            studentsCount: entry.students.size,
+            positiveDrifts: entry.positiveDrifts,
+            negativeDrifts: entry.negativeDrifts
+        }))
+        .sort((a, b) => b.avgScore - a.avgScore);
 
     const result = {
         stats: {
@@ -1069,7 +1132,8 @@ export const getTeacherReportsSummaryService = async (teacherId, classId = null)
         topCriterion,
         topStudents,
         allStudents,
-        driftAlerts
+        driftAlerts,
+        skillAnalytics
     };
 
     reportsSummaryCache.set(cacheKey, {
