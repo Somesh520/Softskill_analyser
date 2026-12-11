@@ -50,7 +50,7 @@ export const generateSurveyQuestions = async (req, res) => {
             messages: [{ role: 'user', content: prompt }],
             model: 'openai/gpt-oss-20b',
             temperature: 0.7,
-            max_tokens: 300,
+            max_tokens: 600,
             response_format: { type: 'json_object' } // Or force JSON parse if standard output
         });
 

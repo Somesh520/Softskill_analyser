@@ -62,7 +62,7 @@ Do not use markdown like asterisks or bold text, just plain text.`;
             messages: [{ role: 'user', content: prompt }],
             model: 'openai/gpt-oss-20b',
             temperature: 0.7,
-            max_tokens: 100,
+            max_tokens: 300,
         });
 
         return chatCompletion.choices[0]?.message?.content || "The competition is fierce! Keep working on your soft skills to reach the top.";
