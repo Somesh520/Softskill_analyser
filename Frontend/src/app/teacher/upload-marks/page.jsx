@@ -46,6 +46,19 @@ const UploadMarks = () => {
     }
   }, [teacherData]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paramActivityId = params.get('activityId');
+    const paramMode = params.get('mode');
+    if (paramMode === 'portal' || paramMode === 'csv') {
+      setEntryMode(paramMode);
+    }
+    if (paramActivityId) {
+      setSelectedActivity(paramActivityId);
+    }
+  }, []);
+
   const fetchActivities = async () => {
     try {
       setLoading(true);

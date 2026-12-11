@@ -908,8 +908,17 @@ const CreateActivity = () => {
                           exit={{ height: 0, opacity: 0 }}
                           className="mt-4 overflow-hidden"
                         >
-                          <div className="bg-primary/5 border border-primary/20 rounded-xl p-5">
-                            <p className="text-xs font-semibold text-primary uppercase tracking-wider mb-3">Upload CSV Marks:</p>
+                          <div className="bg-primary/5 border border-primary/20 rounded-xl p-5 space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-primary uppercase tracking-wider">Choose Grading Method:</p>
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/teacher/upload-marks?activityId=${activity._id}&mode=portal`)}
+                                className="px-3.5 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
+                              >
+                                <ClipboardCheck size={14} /> Give Marks in Portal
+                              </button>
+                            </div>
                             <div className="relative">
                               <input
                                 type="file"
