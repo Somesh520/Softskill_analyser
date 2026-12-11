@@ -14,9 +14,12 @@ import {
   Table,
   Trash2,
   ArrowRight,
-  Home
+  Home,
+  Edit3,
+  Search,
+  Save
 } from 'lucide-react';
-import { getActivities, downloadActivityTemplate, uploadActivityMarks } from '../../../api/teacherApi';
+import { getActivities, downloadActivityTemplate, uploadActivityMarks, getActivitySubmissions } from '../../../api/teacherApi';
 import { useAuth } from '../../../context/AuthContext';
 
 const UploadMarks = () => {
@@ -31,6 +34,11 @@ const UploadMarks = () => {
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
   const [previewMode, setPreviewMode] = useState(false);
+  const [entryMode, setEntryMode] = useState('csv'); // 'csv' | 'portal'
+  const [portalRows, setPortalRows] = useState([]);
+  const [portalCriteria, setPortalCriteria] = useState([]);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalSearch, setPortalSearch] = useState('');
 
   useEffect(() => {
     if (teacherData) {
@@ -57,6 +65,181 @@ const UploadMarks = () => {
     setCsvFile(null);
     setCsvData(null);
     setPreviewMode(false);
+    setPortalRows([]);
+    setPortalCriteria([]);
+    setPortalSearch('');
+  };
+
+  useEffect(() => {
+    if (entryMode === 'portal' && selectedActivity) {
+      loadPortalStudents(selectedActivity);
+    }
+  }, [entryMode, selectedActivity]);
+
+  const parseCsvLine = (line) => {
+    const result = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        result.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    result.push(current.trim());
+    return result;
+  };
+
+  const loadPortalStudents = async (activityId) => {
+    try {
+      setPortalLoading(true);
+      const [blob, existingRes] = await Promise.all([
+        downloadActivityTemplate(activityId),
+        getActivitySubmissions(activityId).catch(() => ({ submissions: [], rubrics: [] }))
+      ]);
+
+      const text = await blob.text();
+      const lines = text.trim().split(/\r?\n/);
+      if (lines.length === 0) {
+        setPortalRows([]);
+        setPortalCriteria([]);
+        return;
+      }
+
+      const headers = parseCsvLine(lines[0]);
+      const activityObj = activities.find(a => a._id === activityId);
+      const rubrics = activityObj?.rubrics || existingRes?.rubrics || [];
+      const criteriaList = rubrics.length > 0
+        ? rubrics.map(r => ({ name: r.criteria, weight: r.weight || 100 }))
+        : headers
+            .filter(h => !['roll no', 'name', 'email', 'overall feedback'].includes(h.toLowerCase()))
+            .map(h => ({ name: h, weight: activityObj?.maxPoints || 100 }));
+
+      const existingByEmail = new Map();
+      (existingRes?.submissions || []).forEach(sub => {
+        if (sub.email) existingByEmail.set(sub.email.toLowerCase(), sub);
+      });
+
+      const rows = [];
+      for (let i = 1; i < lines.length; i++) {
+        if (!lines[i].trim()) continue;
+        const vals = parseCsvLine(lines[i]);
+        const rowObj = {};
+        headers.forEach((h, idx) => {
+          rowObj[h] = vals[idx] || '';
+        });
+
+        const rollNo = rowObj['Roll No'] || rowObj[headers[0]] || '';
+        const name = rowObj['Name'] || rowObj[headers[1]] || '';
+        const email = rowObj['Email'] || rowObj[headers[2]] || '';
+        const existing = existingByEmail.get(email.toLowerCase());
+
+        const marks = {};
+        criteriaList.forEach(c => {
+          const existingVal = existing?.criteriaMarks?.[c.name];
+          marks[c.name] = existingVal !== undefined && existingVal !== null ? String(existingVal) : '';
+        });
+
+        rows.push({
+          rollNo,
+          name,
+          email,
+          marks,
+          feedback: existing?.feedback || ''
+        });
+      }
+
+      setPortalCriteria(criteriaList);
+      setPortalRows(rows);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Failed to load students for grading');
+      setStatus('error');
+      setTimeout(() => setStatus('idle'), 3000);
+    } finally {
+      setPortalLoading(false);
+    }
+  };
+
+  const handlePortalMarkChange = (email, criterionName, value, maxWeight) => {
+    if (value !== '' && Number(value) < 0) return;
+    if (value !== '' && Number(value) > maxWeight) value = String(maxWeight);
+    setPortalRows(prev =>
+      prev.map(r => (r.email === email ? { ...r, marks: { ...r.marks, [criterionName]: value } } : r))
+    );
+  };
+
+  const handlePortalFeedbackChange = (email, value) => {
+    setPortalRows(prev =>
+      prev.map(r => (r.email === email ? { ...r, feedback: value } : r))
+    );
+  };
+
+  const escapeCsvCell = (val) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const handleSubmitPortalMarks = async () => {
+    if (!selectedActivity || portalRows.length === 0) return;
+
+    const gradedRows = portalRows.filter(r =>
+      portalCriteria.some(c => r.marks[c.name] !== '' && r.marks[c.name] !== undefined)
+    );
+
+    if (gradedRows.length === 0) {
+      setError('Enter marks for at least one student before submitting');
+      setStatus('error');
+      setTimeout(() => setStatus('idle'), 3000);
+      return;
+    }
+
+    try {
+      setUploading(true);
+      const headers = ['Roll No', 'Name', 'Email', ...portalCriteria.map(c => c.name), 'Overall Feedback'];
+      const csvLines = [
+        headers.map(escapeCsvCell).join(','),
+        ...gradedRows.map(r =>
+          [
+            r.rollNo,
+            r.name,
+            r.email,
+            ...portalCriteria.map(c => (r.marks[c.name] === '' ? '0' : r.marks[c.name])),
+            r.feedback || ''
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        )
+      ];
+
+      const csvContent = csvLines.join('\n');
+      const file = new File([csvContent], `portal_marks_${selectedActivity}.csv`, { type: 'text/csv' });
+      await uploadActivityMarks(selectedActivity, file);
+      setStatus('success');
+      setTimeout(() => {
+        setStatus('idle');
+        router.push('/teacher/create-activity');
+      }, 1800);
+    } catch (err) {
+      setError(err.message || 'Failed to save marks');
+      setStatus('error');
+      setTimeout(() => setStatus('idle'), 3000);
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleDownloadTemplate = async () => {
@@ -201,9 +384,35 @@ const UploadMarks = () => {
             <div>
               <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight text-foreground mb-2">Upload Marks</h2>
               <p className="text-sm font-semibold text-primary uppercase tracking-widest bg-primary/5 inline-block px-3 py-1 border border-primary/10 rounded-md">
-                Bulk Import Student Marks via CSV
+                Upload CSV or Enter Marks Directly in Portal
               </p>
             </div>
+          </div>
+
+          {/* Two-Path Mode Selector */}
+          <div className="mt-6 flex flex-wrap gap-3 relative z-10">
+            <button
+              type="button"
+              onClick={() => setEntryMode('csv')}
+              className={`px-4 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 border transition-all cursor-pointer ${
+                entryMode === 'csv'
+                  ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                  : 'bg-background text-foreground/70 border-border hover:border-primary/50'
+              }`}
+            >
+              <Upload size={16} /> Upload CSV File
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('portal')}
+              className={`px-4 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 border transition-all cursor-pointer ${
+                entryMode === 'portal'
+                  ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                  : 'bg-background text-foreground/70 border-border hover:border-primary/50'
+              }`}
+            >
+              <Edit3 size={16} /> Give Marks in Portal
+            </button>
           </div>
         </motion.div>
 
@@ -273,6 +482,147 @@ const UploadMarks = () => {
             </div>
           </div>
 
+          {entryMode === 'portal' ? (
+            <div className="w-full lg:w-2/3">
+              <div className="bg-card border border-border rounded-2xl p-6 shadow-sm h-full flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                  <div>
+                    <h3 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-3">
+                      <span className="bg-primary text-primary-foreground w-8 h-8 flex items-center justify-center rounded-lg font-bold text-sm">2</span>
+                      Enter Student Marks in Portal
+                    </h3>
+                    {selectedActivityData && (
+                      <p className="text-xs text-foreground/60 mt-1 ml-11">
+                        {selectedActivityData.title} • Max {selectedActivityData.maxPoints} pts • {portalRows.length} students
+                      </p>
+                    )}
+                  </div>
+
+                  {selectedActivity && portalRows.length > 0 && (
+                    <div className="relative w-full sm:w-64">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-foreground/40" size={16} />
+                      <input
+                        type="text"
+                        placeholder="Search name, roll no..."
+                        value={portalSearch}
+                        onChange={(e) => setPortalSearch(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-background border border-border rounded-xl text-sm focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {!selectedActivity ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-16 text-center border border-dashed border-border rounded-xl bg-background/50">
+                    <Edit3 size={36} className="text-foreground/30 mb-3" />
+                    <p className="text-sm font-semibold text-foreground/60">Select an activity on the left to start grading in the portal.</p>
+                  </div>
+                ) : portalLoading ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-16">
+                    <Loader2 className="animate-spin text-primary mb-3" size={32} />
+                    <p className="text-sm font-semibold text-foreground/60">Loading students & existing marks...</p>
+                  </div>
+                ) : portalRows.length === 0 ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-16 text-center border border-dashed border-border rounded-xl bg-background/50">
+                    <p className="text-sm font-semibold text-foreground/60">No students found in this activity&apos;s classes.</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto border border-border rounded-xl bg-background max-h-[460px] overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead className="sticky top-0 z-10 bg-card border-b border-border text-xs uppercase tracking-wider text-foreground/60">
+                          <tr>
+                            <th className="p-3 font-semibold">Roll No</th>
+                            <th className="p-3 font-semibold">Student</th>
+                            {portalCriteria.map(c => (
+                              <th key={c.name} className="p-3 font-semibold min-w-[130px]">
+                                {c.name} <span className="text-[10px] text-primary">(/{c.weight})</span>
+                              </th>
+                            ))}
+                            <th className="p-3 font-semibold">Total</th>
+                            <th className="p-3 font-semibold min-w-[180px]">Feedback</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/50">
+                          {portalRows
+                            .filter(r =>
+                              !portalSearch.trim() ||
+                              r.name.toLowerCase().includes(portalSearch.toLowerCase()) ||
+                              r.rollNo.toLowerCase().includes(portalSearch.toLowerCase()) ||
+                              r.email.toLowerCase().includes(portalSearch.toLowerCase())
+                            )
+                            .map((row) => {
+                              const total = portalCriteria.reduce(
+                                (sum, c) => sum + (Number(row.marks[c.name]) || 0),
+                                0
+                              );
+                              return (
+                                <tr key={row.email} className="hover:bg-foreground/5 transition-colors">
+                                  <td className="p-3 font-mono text-xs text-foreground/70 whitespace-nowrap">{row.rollNo}</td>
+                                  <td className="p-3 font-semibold text-foreground whitespace-nowrap">{row.name}</td>
+                                  {portalCriteria.map(c => (
+                                    <td key={c.name} className="p-2">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={c.weight}
+                                        step="0.5"
+                                        placeholder="0"
+                                        value={row.marks[c.name] ?? ''}
+                                        onChange={(e) => handlePortalMarkChange(row.email, c.name, e.target.value, c.weight)}
+                                        className="w-24 px-2.5 py-1.5 bg-card border border-border rounded-lg text-sm font-mono focus:outline-none focus:border-primary"
+                                      />
+                                    </td>
+                                  ))}
+                                  <td className="p-3 font-mono font-bold text-primary whitespace-nowrap">{total}</td>
+                                  <td className="p-2">
+                                    <input
+                                      type="text"
+                                      placeholder="Optional feedback..."
+                                      value={row.feedback}
+                                      onChange={(e) => handlePortalFeedbackChange(row.email, e.target.value)}
+                                      className="w-full px-2.5 py-1.5 bg-card border border-border rounded-lg text-xs focus:outline-none focus:border-primary"
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {status === 'error' && (
+                      <div className="mt-4 bg-red-500/10 border border-red-500/20 rounded-xl p-3 flex items-center gap-2 text-red-500 text-sm font-medium">
+                        <AlertCircle size={18} /> {error}
+                      </div>
+                    )}
+
+                    <div className="mt-6 flex items-center justify-end gap-3">
+                      <button
+                        type="button"
+                        onClick={handleSubmitPortalMarks}
+                        disabled={uploading}
+                        className={`px-6 py-3.5 text-white font-bold text-sm rounded-xl shadow-md flex items-center gap-2 transition-all ${
+                          uploading ? 'bg-foreground/20 cursor-not-allowed' : 'bg-primary hover:opacity-90 cursor-pointer'
+                        }`}
+                      >
+                        {uploading ? (
+                          <>
+                            <Loader2 className="animate-spin" size={18} /> Saving Marks...
+                          </>
+                        ) : (
+                          <>
+                            <Save size={18} /> Save &amp; Submit Marks
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+          <>
           {/* Step 2: Upload File */}
           <div className="w-full lg:w-1/3 space-y-6">
             <div className="bg-card border border-border rounded-2xl p-6 shadow-sm h-full flex flex-col">
@@ -434,6 +784,8 @@ const UploadMarks = () => {
                 </div>
             </div>
           </div>
+          </>
+          )}
         </div>
 
         {/* Preview Modal */}
