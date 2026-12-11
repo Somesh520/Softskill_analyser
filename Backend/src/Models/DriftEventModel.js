@@ -55,6 +55,7 @@ const driftEventSchema = new mongoose.Schema({
 
 // Optimize querying for a student's recent drifts
 driftEventSchema.index({ studentId: 1, skillType: 1, createdAt: -1 });
+driftEventSchema.index({ studentId: 1, createdAt: -1 });
 
 const DriftEvent = mongoose.model('DriftEvent', driftEventSchema);
 export default DriftEvent;

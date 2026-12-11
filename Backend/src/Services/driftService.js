@@ -62,12 +62,13 @@ async function findCorrelatedDriftNormalized(studentId, activity, skillType) {
     const maxWeight = otherRubric ? otherRubric.weight : 100;
     const normalizedOtherScore = maxWeight > 0 ? (score / maxWeight) * 100 : score;
 
-    // Find baseline for other skill
-    const otherBaseline = await SkillBaseline.findOne({ studentId, skillType: otherSkill }).lean();
+    // Find baseline for other skill (using its skillGroup if available)
+    const otherGroup = otherRubric?.skillGroup || otherSkill;
+    const otherBaseline = await SkillBaseline.findOne({ studentId, skillType: otherGroup }).lean();
     if (otherBaseline) {
-      correlations[otherSkill] = Math.round((normalizedOtherScore - otherBaseline.baselineValue) * 10) / 10;
+      correlations[otherGroup] = Math.round((normalizedOtherScore - otherBaseline.baselineValue) * 10) / 10;
     } else {
-      correlations[otherSkill] = Math.round(normalizedOtherScore * 10) / 10;
+      correlations[otherGroup] = Math.round(normalizedOtherScore * 10) / 10;
     }
   }
   return correlations;
@@ -108,67 +109,79 @@ export async function rebuildSkillBaselines(studentId, skillType) {
 
   for (const { sub, activity } of sortedSubmissions) {
     const marksObj = sub.criteriaMarks instanceof Map ? Object.fromEntries(sub.criteriaMarks) : sub.criteriaMarks;
-    
-    // Match skill type case insensitively
-    const matchKey = Object.keys(marksObj).find(k => k.toLowerCase() === skillType.toLowerCase());
-    const score = matchKey ? marksObj[matchKey] : null;
-    if (score === null || score === undefined) continue;
+    if (!marksObj) continue;
 
-    const rubric = (activity.rubrics || []).find(
-      r => r.criteria && r.criteria.toLowerCase() === skillType.toLowerCase()
+    // Match either by rubric.skillGroup or directly by criterion name (case-insensitive)
+    const matchingRubrics = (activity.rubrics || []).filter(r =>
+      (r.skillGroup && r.skillGroup.toLowerCase() === skillType.toLowerCase()) ||
+      (r.criteria && r.criteria.toLowerCase() === skillType.toLowerCase())
     );
-    const maxWeight = rubric ? rubric.weight : 100;
-    const normalizedScore = maxWeight > 0 ? (score / maxWeight) * 100 : score;
 
-    count++;
+    const candidateKeys = matchingRubrics.length > 0
+      ? matchingRubrics.map(r => r.criteria)
+      : [skillType];
 
-    if (count === 1) {
-      baselineVal = normalizedScore;
-      varianceVal = 0;
+    for (const candidateKey of candidateKeys) {
+      const matchKey = Object.keys(marksObj).find(k => k.toLowerCase() === candidateKey.toLowerCase());
+      const score = matchKey ? marksObj[matchKey] : null;
+      if (score === null || score === undefined) continue;
 
-      await SkillBaseline.create({
-        studentId,
-        skillType,
-        baselineValue: baselineVal,
-        variance: varianceVal,
-        activityCount: 1
-      });
-    } else {
-      const threshold = computeAdaptiveThreshold(varianceVal, count - 1);
-      const drift = detectDrift(normalizedScore, baselineVal, threshold);
-
-      if (drift.isSignificant) {
-        const correlations = await findCorrelatedDriftNormalized(studentId, activity, skillType);
-        await DriftEvent.create({
-          studentId,
-          activityId: activity._id,
-          skillType,
-          baselineAtDetection: baselineVal,
-          observedValue: normalizedScore,
-          driftMagnitude: Math.round(drift.magnitude * 10) / 10,
-          driftDirection: drift.direction,
-          isSignificant: true,
-          thresholdUsed: threshold,
-          linkedFeedback: sub.feedback || '',
-          correlatedSkills: correlations,
-        });
-      }
-
-      // Update baseline & variance
-      const updated = updateBaseline(baselineVal, varianceVal, normalizedScore);
-      baselineVal = updated.baseline;
-      varianceVal = updated.variance;
-
-      await SkillBaseline.updateOne(
-        { studentId, skillType },
-        {
-          $set: {
-            baselineValue: baselineVal,
-            variance: varianceVal,
-            activityCount: count
-          }
-        }
+      const rubric = (activity.rubrics || []).find(
+        r => r.criteria && r.criteria.toLowerCase() === candidateKey.toLowerCase()
       );
+      const maxWeight = rubric ? rubric.weight : 100;
+      const normalizedScore = maxWeight > 0 ? (score / maxWeight) * 100 : score;
+
+      count++;
+
+      if (count === 1) {
+        baselineVal = normalizedScore;
+        varianceVal = 0;
+
+        await SkillBaseline.create({
+          studentId,
+          skillType,
+          baselineValue: baselineVal,
+          variance: varianceVal,
+          activityCount: 1
+        });
+      } else {
+        const threshold = computeAdaptiveThreshold(varianceVal, count - 1);
+        const drift = detectDrift(normalizedScore, baselineVal, threshold);
+
+        if (drift.isSignificant) {
+          const correlations = await findCorrelatedDriftNormalized(studentId, activity, candidateKey);
+          await DriftEvent.create({
+            studentId,
+            activityId: activity._id,
+            skillType,
+            baselineAtDetection: baselineVal,
+            observedValue: normalizedScore,
+            driftMagnitude: Math.round(drift.magnitude * 10) / 10,
+            driftDirection: drift.direction,
+            isSignificant: true,
+            thresholdUsed: threshold,
+            linkedFeedback: sub.feedback || '',
+            correlatedSkills: correlations,
+          });
+        }
+
+        // Update baseline & variance
+        const updated = updateBaseline(baselineVal, varianceVal, normalizedScore);
+        baselineVal = updated.baseline;
+        varianceVal = updated.variance;
+
+        await SkillBaseline.updateOne(
+          { studentId, skillType },
+          {
+            $set: {
+              baselineValue: baselineVal,
+              variance: varianceVal,
+              activityCount: count
+            }
+          }
+        );
+      }
     }
   }
 }
@@ -179,31 +192,38 @@ export async function rebuildSkillBaselines(studentId, skillType) {
  */
 export async function processNewGrade(studentId, activityId, skillType, newScore, teacherRemark, isEdit = false) {
   try {
-    if (isEdit) {
-      await rebuildSkillBaselines(studentId, skillType);
-      return;
-    }
-
-    // Normalize newScore to 100-point scale based on rubric weight
+    // Resolve canonical skillGroup from activity rubric if available
     let normalizedScore = newScore;
+    let resolvedSkillType = skillType;
     const Activity = mongoose.model('Activity');
     const activity = await Activity.findById(activityId).lean();
     if (activity) {
       const rubric = (activity.rubrics || []).find(
-        r => r.criteria && r.criteria.toLowerCase() === skillType.toLowerCase()
+        r => (r.criteria && r.criteria.toLowerCase() === skillType.toLowerCase()) ||
+             (r.skillGroup && r.skillGroup.toLowerCase() === skillType.toLowerCase())
       );
-      if (rubric && rubric.weight > 0) {
-        normalizedScore = (newScore / rubric.weight) * 100;
+      if (rubric) {
+        if (rubric.weight > 0) {
+          normalizedScore = (newScore / rubric.weight) * 100;
+        }
+        if (rubric.skillGroup) {
+          resolvedSkillType = rubric.skillGroup;
+        }
       }
     }
 
-    let baseline = await SkillBaseline.findOne({ studentId, skillType });
+    if (isEdit) {
+      await rebuildSkillBaselines(studentId, resolvedSkillType);
+      return;
+    }
+
+    let baseline = await SkillBaseline.findOne({ studentId, skillType: resolvedSkillType });
     
     // First time this student is graded on this skill
     if (!baseline) {
       await SkillBaseline.create({
         studentId,
-        skillType,
+        skillType: resolvedSkillType,
         baselineValue: normalizedScore,
         variance: 0,
         activityCount: 1
@@ -218,7 +238,7 @@ export async function processNewGrade(studentId, activityId, skillType, newScore
       const correlations = await findCorrelatedDriftNormalized(studentId, activity, skillType);
       
       await DriftEvent.findOneAndUpdate(
-        { studentId, activityId, skillType },
+        { studentId, activityId, skillType: resolvedSkillType },
         {
           $set: {
             baselineAtDetection: baseline.baselineValue,
@@ -234,7 +254,7 @@ export async function processNewGrade(studentId, activityId, skillType, newScore
         { upsert: true, new: true }
       );
     } else {
-      await DriftEvent.deleteOne({ studentId, activityId, skillType });
+      await DriftEvent.deleteOne({ studentId, activityId, skillType: resolvedSkillType });
     }
 
     // Update EWMA

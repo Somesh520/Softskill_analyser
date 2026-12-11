@@ -15,6 +15,7 @@ import cloudinary from '../Config/cloudinary.js';
 import { generateActivityCSV } from '../utils/csvGenerator.js';
 import { createLogService } from './logService.js';
 import { processNewGrade } from './driftService.js';
+import { classifyRubricSkillGroups } from './skillClassifierService.js';
 import { trackStudentTrajectory, trackModificationImpact } from './patentTracker.js';
 
 const reportsSummaryCache = new Map();
@@ -325,6 +326,7 @@ export const createActivityService = async (teacherId, activityData) => {
     }
 
     const resolvedSemester = semester || (classes[0] ? classes[0].semester : 1);
+    const classifiedRubrics = await classifyRubricSkillGroups(rubrics, title, type);
 
     const activity = await Activity.create({
         title,
@@ -334,7 +336,7 @@ export const createActivityService = async (teacherId, activityData) => {
         dueDate,
         maxPoints,
         type,
-        rubrics,
+        rubrics: classifiedRubrics,
         appointedTeacherId: type === 'Interview' ? appointedTeacherId : undefined,
         semester: resolvedSemester
     });
@@ -677,27 +679,32 @@ export const uploadActivityMarksService = async (teacherId, activityId, fileBuff
                     }
 
                     // Trigger drift detection for all updated rows asynchronously
-                    setImmediate(() => {
-                        for (const row of uploadedRows) {
-                            const rollNo = String(getRowValue(row, ['roll no', 'rollno', 'roll']) || '').trim().toLowerCase();
-                            const email = String(getRowValue(row, ['email', 'mail']) || '').trim().toLowerCase();
-                            const student = studentsByRollNo.get(rollNo) || studentsByEmail.get(email);
-                            if (!student) continue;
+                    setImmediate(async () => {
+                        try {
+                            for (const row of uploadedRows) {
+                                const rollNo = String(getRowValue(row, ['roll no', 'rollno', 'roll']) || '').trim().toLowerCase();
+                                const email = String(getRowValue(row, ['email', 'mail']) || '').trim().toLowerCase();
+                                const student = studentsByRollNo.get(rollNo) || studentsByEmail.get(email);
+                                if (!student) continue;
 
-                            const feedback = String(getRowValue(row, ['overall feedback', 'feedback']) || '').trim();
+                                const feedback = String(getRowValue(row, ['overall feedback', 'feedback']) || '').trim();
 
-                            for (const criterion of rubricCriteria) {
-                                const criterionKey = normalizeHeader(criterion);
-                                const rawMark = row[criterionKey];
-                                const numericMark = Number(rawMark);
-                                const safeMark = Number.isFinite(numericMark) ? numericMark : 0;
-                                
-                                const rubric = (activity.rubrics || []).find(r => r.criteria && r.criteria.toLowerCase() === criterion.toLowerCase());
-                                const maxWeight = rubric ? rubric.weight : 100;
-                                
-                                trackStudentTrajectory(student._id, student.classId, activity._id, criterion, safeMark, maxWeight).catch(console.error);
-                                processNewGrade(student._id, activity._id, criterion, safeMark, feedback).catch(console.error);
+                                for (const criterion of rubricCriteria) {
+                                    const criterionKey = normalizeHeader(criterion);
+                                    const rawMark = row[criterionKey];
+                                    const numericMark = Number(rawMark);
+                                    const safeMark = Number.isFinite(numericMark) ? numericMark : 0;
+                                    
+                                    const rubric = (activity.rubrics || []).find(r => r.criteria && r.criteria.toLowerCase() === criterion.toLowerCase());
+                                    const maxWeight = rubric ? rubric.weight : 100;
+                                    
+                                    await trackStudentTrajectory(student._id, student.classId, activity._id, criterion, safeMark, maxWeight).catch(console.error);
+                                    await processNewGrade(student._id, activity._id, criterion, safeMark, feedback).catch(console.error);
+                                }
                             }
+                            clearReportsSummaryCache();
+                        } catch (driftErr) {
+                            console.error('Error in CSV drift processing:', driftErr);
                         }
                     });
 
